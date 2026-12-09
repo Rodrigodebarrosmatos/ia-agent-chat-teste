@@ -1,5 +1,5 @@
 {
-  "name": "vonix-ai-agent",
+  "name": "ia-agent-chat-teste",
   "version": "1.0.0",
   "private": true,
   "description": "Backend do bloco Agente de IA do VonixCC: recebe os turnos em POST /vonix-ai-integration e responde com o Claude",
