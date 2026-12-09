@@ -1,0 +1,650 @@
+openapi: 3.0.0
+info:
+  title: Fluxos de Conversas - Agente de IA
+  description: |
+    Integração do bloco Agente de IA do fluxo de chat com o agente de IA do seu backend.
+    Você cria um endpoint, por exemplo POST /vonix-ai-integration, e o VonixCC o chama a cada
+    turno da conversa. O endpoint repassa o turno ao seu agente e devolve as mensagens, variáveis,
+    tags e a saída do bloco. Os corpos são JSON, com campos em snake_case.
+
+    <p>Há duas formas de responder. Na síncrona, você responde 200 na própria requisição. Na
+    assíncrona, você responde 202 e envia o resultado depois, num POST na callback_url do turno,
+    até o callback_deadline. O bloco define a janela do callback: o padrão é 120 segundos, o
+    máximo 300, e 0 desliga a forma assíncrona. Com ela desligada, o turno não traz callback_url
+    nem callback_deadline, e um 202 leva o chat para a saída Fallback do bloco.</p>
+
+    <p>No acesso ao endpoint, o VonixCC envia os headers configurados no bloco exatamente como
+    foram digitados. O token de autorização é gerado por você, guardado no seu backend e
+    configurado no bloco com o atalho Bearer. Confira-o e responda 401 se não bater.</p>
+
+    <p>O endpoint deve responder em até 30 segundos, nas duas formas. A resposta é validada
+    inteira antes de qualquer efeito; se for inválida, nada é aplicado e o chat segue a saída
+    Fallback do bloco. O mesmo vale para o corpo do callback. Passado o callback_deadline sem
+    callback, o turno é encerrado e o chat segue a saída Fallback. O botão Testar requisição do
+    bloco envia um turno de exemplo com is_test igual a true e mostra a resposta validada.</p>
+
+    # Tipos de mensagem
+
+    A resposta pode usar cinco tipos em messages: TEXT, MEDIA, BUTTONS, MENU e LIST. Todo tipo
+    funciona em todo canal. Num canal sem botões ou listas, o VonixCC envia o item como texto com
+    as opções numeradas, e o contato responde digitando.
+
+    Cada tipo abaixo traz um exemplo de instrução no prompt do seu agente e a resposta esperada
+    em messages. Os limites estão em ResponseMessage e são conferidos pelo VonixCC; uma resposta
+    fora deles é recusada e o chat segue a saída Fallback.
+
+    ## TEXT: texto
+
+    Use para responder, perguntar ou confirmar com uma frase.
+
+    ```text
+    Responda dúvidas sobre horário e endereço em texto, com no máximo duas frases.
+    Se faltar um dado para continuar, faça uma pergunta só.
+    ```
+
+    Cliente: "Que horas vocês abrem no sábado?"
+
+    ```json
+    { "messages": [
+      { "type": "TEXT", "text": "No sábado abrimos das 8h às 12h. Posso ajudar em mais alguma coisa?" }
+    ] }
+    ```
+
+    ## MEDIA: arquivo
+
+    Use para enviar um arquivo que o seu backend já tem numa URL pública: boleto, contrato,
+    catálogo, foto ou áudio.
+
+    ```text
+    Quando o cliente pedir a 2a via do boleto e o CPF estiver em variables, envie o boleto como
+    MEDIA, com media.url igual a https://files.acme.com/boletos/{cpf}.pdf, file_name boleto.pdf e
+    a legenda "Vence dia 15". Depois, mande um TEXT perguntando se ajudo em mais algo.
+    ```
+
+    Cliente: "Preciso da segunda via do boleto"
+
+    ```json
+    { "messages": [
+      { "type": "MEDIA", "text": "Vence dia 15",
+        "media": { "url": "https://files.acme.com/boletos/12345678900.pdf", "file_name": "boleto.pdf" } },
+      { "type": "TEXT", "text": "Posso ajudar em mais alguma coisa?" }
+    ] }
+    ```
+
+    ## BUTTONS: botões de resposta
+
+    Use para uma pergunta com até 3 respostas curtas, como sim ou não, ou a escolha de um meio.
+
+    ```text
+    Antes de enviar a 2a via, pergunte por onde o cliente quer receber, com os botões "E-mail" e
+    "WhatsApp". Quando ele escolher, siga pelo meio escolhido.
+    ```
+
+    Cliente: "Quero a 2a via"
+
+    ```json
+    { "messages": [
+      { "type": "BUTTONS", "header": "2a via", "text": "Como prefere receber o boleto?",
+        "footer": "ACME", "options": [ { "title": "E-mail" }, { "title": "WhatsApp" } ] }
+    ] }
+    ```
+
+    O toque no botão chega no turno seguinte como o título: "WhatsApp".
+
+    ## MENU: lista de opções
+
+    Use para mais de 3 opções, até 10, ou quando cada opção precisa de uma descrição curta.
+
+    ```text
+    Quando o cliente não disser o assunto, mostre um menu com os assuntos Boleto, Suporte técnico,
+    Planos e Cancelamento, cada um com uma descrição curta, e pergunte sobre o que ele quer falar.
+    ```
+
+    Cliente: "Oi"
+
+    ```json
+    { "messages": [
+      { "type": "MENU", "text": "Olá! Sobre o que você quer falar?", "options": [
+        { "title": "Boleto", "description": "2a via e vencimento" },
+        { "title": "Suporte técnico", "description": "Internet lenta ou sem sinal" },
+        { "title": "Planos", "description": "Conhecer ou trocar de plano" },
+        { "title": "Cancelamento" } ] }
+    ] }
+    ```
+
+    A escolha chega no turno seguinte como o título, ou como título e descrição separados por
+    quebra de linha quando a opção tem descrição: "Boleto\n2a via e vencimento".
+
+    ## LIST: opções numeradas em texto
+
+    Use para informar itens em ordem, como documentos ou passos, quando o cliente lê e responde
+    digitando. Não há toque nas opções, exceto no Webchat.
+
+    ```text
+    Quando o cliente perguntar quais documentos levar para a instalação, liste RG, CPF e
+    comprovante de endereço como LIST, com o título "Documentos necessários:".
+    ```
+
+    Cliente: "O que preciso levar na instalação?"
+
+    ```json
+    { "messages": [
+      { "type": "LIST", "text": "Documentos necessários:", "options": [
+        { "title": "RG" }, { "title": "CPF" }, { "title": "Comprovante de endereço" } ] }
+    ] }
+    ```
+  contact:
+    email: desenvolvimento@vonix.com.br
+  version: 3.0.0
+servers:
+  - url: https://{host}
+    variables:
+      host:
+        description: Endereço do seu backend configurado no bloco Agente de IA
+        default: api.suaempresa.com
+paths:
+  /vonix-ai-integration:
+    post:
+      summary: Recebe um turno da conversa
+      description: >-
+        Enviado pelo VonixCC quando o acumulador do bloco fecha (silêncio, quantidade de mensagens
+        ou espera máxima configurados no bloco). Nunca há dois turnos simultâneos para o mesmo
+        atendimento; mensagens que chegam durante um turno entram no próximo. Sem exit na resposta,
+        o chat continua no bloco e um novo turno sai na próxima mensagem do contato.
+      parameters:
+        - name: Authorization
+          in: header
+          required: true
+          schema:
+            type: string
+          description: Token de autorização gerado por você e configurado no bloco (ex. Bearer seu-token)
+        - name: X-Vonix-Turn-Id
+          in: header
+          required: true
+          schema:
+            type: string
+            format: uuid
+          description: Igual a turn_id. Repete-se na retentativa
+        - name: X-Vonix-Attempt
+          in: header
+          required: true
+          schema:
+            type: integer
+            enum: [1, 2]
+          description: 1 na primeira tentativa e 2 na retentativa
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Turn'
+      responses:
+        '200':
+          description: >-
+            Resposta do seu agente. Qualquer status 2xx é aceito. Todos os campos são opcionais;
+            {} significa nada a fazer. A resposta válida é aplicada na ordem variables, tags,
+            messages e exit.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Response'
+              examples:
+                transferir:
+                  summary: Responder e transferir para fila
+                  value:
+                    messages:
+                      - type: TEXT
+                        text: 'Segue seu boleto:'
+                      - type: MEDIA
+                        text: Vence dia 15
+                        media:
+                          url: https://files.suaempresa.com/boleto.pdf
+                          file_name: boleto.pdf
+                    variables:
+                      protocolo: A-991
+                    tags: [boleto-2via]
+                    exit:
+                      tool: tq
+                      note: Contrato 123, cliente já tentou a 2a via
+                botoes:
+                  summary: Perguntar com botões (BUTTONS)
+                  value:
+                    messages:
+                      - type: BUTTONS
+                        header: 2a via
+                        text: Como prefere receber?
+                        footer: ACME
+                        options:
+                          - title: E-mail
+                          - title: WhatsApp
+                menu:
+                  summary: Mostrar um menu de opções (MENU)
+                  value:
+                    messages:
+                      - type: MENU
+                        text: Escolha o assunto
+                        options:
+                          - title: Boleto
+                            description: 2a via e vencimento
+                          - title: Suporte
+                lista:
+                  summary: Listar itens em texto numerado (LIST)
+                  value:
+                    messages:
+                      - type: LIST
+                        text: 'Documentos necessários:'
+                        options:
+                          - title: RG
+                          - title: CPF
+                responder:
+                  summary: Só responder, o chat continua no bloco
+                  value:
+                    messages:
+                      - type: TEXT
+                        text: Qual é o número do contrato?
+                nada:
+                  summary: Nada a fazer
+                  value: {}
+        '202':
+          description: >-
+            Aceito. O resultado vem depois, num POST na callback_url, até o callback_deadline.
+            O corpo pode ser vazio ou trazer só messages, enviadas na hora; variables, tags ou
+            exit num 202 tornam a resposta inválida. Um 202 num turno sem callback_url leva o
+            chat para a saída Fallback do bloco
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Acceptance'
+              examples:
+                aceitar:
+                  summary: Só aceitar
+                  value: {}
+                avisar:
+                  summary: Aceitar e avisar o contato
+                  value:
+                    messages:
+                      - type: TEXT
+                        text: Deixa eu consultar aqui, um instante
+        '401':
+          description: Token inválido. O chat segue a saída Fallback do bloco
+        '429':
+          description: Uma retentativa, respeitando Retry-After, se couber no tempo do bloco
+        '502':
+          description: Uma retentativa após 1 segundo, se couber no tempo do bloco
+        '503':
+          description: Uma retentativa após 1 segundo, se couber no tempo do bloco
+        default:
+          description: >-
+            Qualquer outro status, inclusive 500 e 504, ou tempo esgotado leva o chat para a saída
+            Fallback do bloco, sem retentativa. A retentativa leva o mesmo corpo e o mesmo turn_id,
+            com X-Vonix-Attempt igual a 2, e o tempo do bloco cobre as duas tentativas.
+  /chats/agent/callback/{token}:
+    post:
+      summary: Entrega o resultado de um turno aceito
+      description: >-
+        Chamado pelo seu backend depois de um 202. Use a callback_url do turno exatamente como
+        recebida; o caminho acima é só ilustrativo. A URL é única por turno e vale como
+        credencial: não leva header de autorização, não deve ser guardada depois do uso nem
+        aparecer em log compartilhado. Vale uma vez só; a segunda chamada recebe 409.
+      security: []
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+          description: Parte final da callback_url. Não o monte você
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Response'
+      responses:
+        '202':
+          description: >-
+            Recebido. O corpo é validado e aplicado depois, do mesmo jeito que numa resposta 200;
+            se for inválido, o chat segue a saída Fallback do bloco
+        '400':
+          description: O corpo não é um objeto JSON
+        '404':
+          description: Token desconhecido
+        '409':
+          description: >-
+            O turno já foi encerrado. O campo state diz o motivo: already_resolved para um
+            callback já recebido, expired para o callback_deadline vencido e chat_closed quando o
+            chat saiu do bloco
+        '413':
+          description: Corpo acima de 1 MB
+        '500':
+          description: Falha interna. Repetir não reabre o turno, que segue encerrado
+
+security:
+  - bearerAuth: []
+
+components:
+  schemas:
+    Turn:
+      type: object
+      required: [turn_id, chat_id, node_id, channel, is_test, contact, text, messages, history, variables, return_variables, tools]
+      properties:
+        turn_id:
+          type: string
+          format: uuid
+          description: Id do turno. É igual na retentativa
+          example: 5d3e7a90-1b2c-4d3e-8f90-a1b2c3d4e5f6
+        chat_id:
+          type: integer
+          description: Id do atendimento. Use como id de sessão se o seu agente guarda memória
+          example: 48213
+        node_id:
+          type: string
+          description: Id do bloco no fluxo. Permite atender vários blocos no mesmo endpoint
+          example: node-9c1
+        channel:
+          type: string
+          description: Canal do atendimento
+          example: WHATSAPP
+        is_test:
+          type: boolean
+          description: true quando o turno vem do testador de fluxo ou do botão Testar requisição. Evite efeitos reais nesse caso
+          example: false
+        contact:
+          $ref: '#/components/schemas/Contact'
+        text:
+          type: string
+          description: Textos e legendas de messages unidos por quebra de linha
+          example: "Quero a 2a via do boleto\ncomprovante"
+        messages:
+          type: array
+          description: Mensagens novas do contato neste turno, na ordem de chegada
+          items:
+            $ref: '#/components/schemas/TurnMessage'
+          example:
+            - type: TEXT
+              text: Quero a 2a via do boleto
+              timestamp: '2026-10-14T15:20:00-03:00'
+            - type: MEDIA
+              text: comprovante
+              timestamp: '2026-10-14T15:20:04-03:00'
+              media:
+                url: https://files.vonixcc.com.br/comp.jpg
+                mime_type: image/jpeg
+                file_name: comp.jpg
+        history:
+          type: array
+          description: >-
+            Mensagens anteriores do atendimento atual, da mais antiga para a mais nova, até o limite
+            configurado no bloco (padrão 10, de 0 a 50). Não repete messages, não traz atendimentos
+            anteriores e mostra só o que foi de fato enviado; uma mídia recusada não aparece. A
+            media.url pode ter expirado.
+          items:
+            $ref: '#/components/schemas/HistoryMessage'
+          example:
+            - direction: IN
+              type: TEXT
+              text: Oi
+              timestamp: '2026-10-14T15:10:00-03:00'
+            - direction: OUT
+              type: TEXT
+              text: Olá! Como posso ajudar?
+              timestamp: '2026-10-14T15:10:05-03:00'
+        variables:
+          type: object
+          description: Variáveis de contexto do fluxo
+          additionalProperties:
+            type: string
+          example:
+            cpf: '12345678900'
+        return_variables:
+          type: array
+          description: Nomes que o seu agente pode gravar em variables na resposta
+          items:
+            type: string
+          example: [protocolo]
+        tools:
+          type: array
+          description: Saídas permitidas neste turno
+          items:
+            $ref: '#/components/schemas/Tool'
+          example:
+            - id: tq
+              type: queue
+              name: Financeiro
+              description: Quando o cliente pedir 2a via de boleto
+            - id: tf
+              type: flow
+              name: Contratação
+              description: Quando o cliente quiser contratar um plano
+            - id: te
+              type: finish
+              name: Encerrar
+              description: Quando o cliente se despedir sem outra pendência
+            - id: next
+              type: next
+              name: Próximo passo
+              description: Quando o cliente confirmar os dados
+        callback_url:
+          type: string
+          format: uri
+          description: >-
+            Endereço para onde enviar o resultado quando você responde 202. Ausente quando a
+            forma assíncrona está desligada no bloco
+          example: https://suaempresa.vonixcc.com.br/cc/chats/agent/callback/9c1f1b0e-7a2d-4c33-9b61-0f2e4a8d5c17
+        callback_deadline:
+          type: string
+          description: >-
+            Prazo para o POST na callback_url, em ISO 8601 com o fuso da empresa. Depois dele o
+            turno está encerrado e o chat já seguiu a saída Fallback. Ausente quando a forma
+            assíncrona está desligada no bloco
+          example: '2026-10-14T15:22:00-03:00'
+    Contact:
+      type: object
+      description: Qualquer campo pode vir vazio
+      properties:
+        phone:
+          type: string
+          description: Só dígitos
+          example: '5511999990000'
+        user_id:
+          type: string
+          description: BSUID/LID do WhatsApp
+          example: ''
+        name:
+          type: string
+          example: Maria
+    TurnMessage:
+      type: object
+      properties:
+        type:
+          type: string
+          enum: [TEXT, MEDIA, CONTACT, LOCALIZATION, TEMPLATE]
+          description: Toda mídia (imagem, vídeo, áudio, documento) é MEDIA
+        text:
+          type: string
+          description: Texto ou legenda; pode ser vazio
+        timestamp:
+          type: string
+          description: ISO 8601 com o fuso da empresa
+          example: '2026-10-14T15:20:00-03:00'
+        media:
+          $ref: '#/components/schemas/TurnMedia'
+    HistoryMessage:
+      allOf:
+        - $ref: '#/components/schemas/TurnMessage'
+        - type: object
+          properties:
+            direction:
+              type: string
+              enum: [IN, OUT]
+              description: IN para o contato; OUT para tudo que saiu do VonixCC (fluxo, IA, atendente, campanha)
+    TurnMedia:
+      type: object
+      description: Só em MEDIA
+      properties:
+        url:
+          type: string
+        mime_type:
+          type: string
+        file_name:
+          type: string
+    Tool:
+      type: object
+      properties:
+        id:
+          type: string
+          description: Único e estável. Use-o em exit.tool
+          example: tq
+        type:
+          type: string
+          enum: [queue, flow, finish, next]
+          description: >-
+            queue transfere para a fila; flow passa para outro fluxo, a partir do nó inicial; finish
+            encerra o atendimento; next segue a saída Segue o fluxo do bloco, presente só quando ela
+            está ligada
+        name:
+          type: string
+          description: Nome definido no editor de fluxos
+          example: Financeiro
+        description:
+          type: string
+          description: Quando o agente deve usar esta saída, definido no editor de fluxos
+          example: Quando o cliente pedir 2a via de boleto
+    Acceptance:
+      type: object
+      description: >-
+        Corpo de um 202. Vazio ou só com messages; variables, tags ou exit tornam a resposta
+        inválida, assim como as demais regras de Response
+      properties:
+        messages:
+          type: array
+          maxItems: 10
+          description: Mensagens enviadas na hora, antes do callback
+          items:
+            $ref: '#/components/schemas/ResponseMessage'
+    Response:
+      type: object
+      description: >-
+        Torna a resposta inválida: corpo vazio, null, texto não JSON, array,
+        corpo acima de 1 MB, ou objeto não vazio sem nenhum de messages, variables, tags e exit.
+        Campos desconhecidos são ignorados.
+      properties:
+        messages:
+          type: array
+          maxItems: 10
+          description: Até 10 itens, enviados na ordem da lista
+          items:
+            $ref: '#/components/schemas/ResponseMessage'
+        variables:
+          type: object
+          description: >-
+            Variáveis a gravar no fluxo. Só chaves de return_variables são gravadas; as demais são
+            ignoradas. Valores string, número ou booleano; null, objeto ou array tornam a resposta
+            inválida. Ao sair do bloco, a variável não gravada recebe o padrão configurado no bloco.
+          additionalProperties:
+            oneOf:
+              - type: string
+              - type: number
+              - type: boolean
+          example:
+            protocolo: A-991
+        tags:
+          type: array
+          description: Tags aplicadas ao atendimento. Tag vazia torna a resposta inválida
+          items:
+            type: string
+          example: [boleto-2via]
+        exit:
+          $ref: '#/components/schemas/Exit'
+    ResponseMessage:
+      type: object
+      required: [type]
+      properties:
+        type:
+          type: string
+          enum: [TEXT, MEDIA, BUTTONS, MENU, LIST]
+          description: >-
+            Em maiúsculas. BUTTONS são até 3 botões de resposta; MENU, uma lista de até 10 opções
+            com descrição; LIST, até 10 opções numeradas em texto. Nos canais sem botões ou listas,
+            BUTTONS e MENU saem como texto com as opções numeradas
+        text:
+          type: string
+          description: >-
+            Em TEXT, BUTTONS, MENU e LIST, obrigatório e não vazio. Em MEDIA, legenda opcional de
+            até 1024 caracteres, descartada em áudio. {{ctx.nome}} é trocado pelo valor da
+            variável no envio; variável inexistente vira texto vazio
+        media:
+          $ref: '#/components/schemas/ResponseMedia'
+        header:
+          type: string
+          maxLength: 60
+          description: Só em BUTTONS, MENU e LIST. Cabeçalho, enviado em negrito
+        footer:
+          type: string
+          maxLength: 60
+          description: Só em BUTTONS, MENU e LIST. Rodapé, enviado em itálico
+        options:
+          type: array
+          minItems: 1
+          maxItems: 10
+          description: >-
+            Obrigatório em BUTTONS (1 a 3), MENU (1 a 10) e LIST (1 a 10). Títulos repetidos na
+            mesma mensagem tornam a resposta inválida, sem diferença de maiúsculas e acentos. Em
+            BUTTONS, header, text e footer montados vão até 1024 caracteres. Nos três tipos, a
+            mensagem montada com as opções numeradas vai até 4096 caracteres
+          items:
+            $ref: '#/components/schemas/ResponseOption'
+    ResponseOption:
+      type: object
+      required: [title]
+      properties:
+        title:
+          type: string
+          description: >-
+            Texto da opção. Até 20 caracteres em BUTTONS e 24 em MENU. O toque chega no turno
+            seguinte como o título
+          example: Boleto
+        description:
+          type: string
+          maxLength: 72
+          description: >-
+            Só em MENU, opcional. Com descrição, a escolha chega no turno seguinte como título e
+            descrição separados por quebra de linha
+          example: 2a via e vencimento
+    ResponseMedia:
+      type: object
+      required: [url]
+      description: >-
+        Obrigatório em MEDIA. Tipos aceitos: imagem JPEG/PNG até 5 MB; vídeo MP4/3GPP e áudio
+        (aac, mp4, mpeg, amr, ogg opus) até 16 MB; documento (pdf, doc, docx, xls, xlsx, ppt, pptx,
+        txt) até 100 MB. Uma mídia recusada no envio é pulada sem invalidar a resposta
+      properties:
+        url:
+          type: string
+          description: URL pública absoluta http ou https do arquivo
+          example: https://files.suaempresa.com/boleto.pdf
+        file_name:
+          type: string
+          description: Nome do arquivo; tem prioridade sobre o nome da URL
+          example: boleto.pdf
+    Exit:
+      type: object
+      required: [tool]
+      description: Saída do bloco. No máximo uma por resposta; sem exit, o chat continua no bloco
+      properties:
+        tool:
+          type: string
+          description: O id de uma ferramenta de tools deste turno. Id desconhecido torna a resposta inválida
+          example: tq
+        note:
+          type: string
+          maxLength: 2000
+          description: >-
+            Resumo do caso, gravado no histórico do atendimento como Resumo IA e visto pelo atendente.
+            Nunca é enviado ao contato e é ignorado na saída next
+          example: Contrato 123, cliente já tentou a 2a via
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer

@@ -1,0 +1,30 @@
+{
+  "name": "vonix-ai-agent",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Backend do bloco Agente de IA do VonixCC: recebe os turnos em POST /vonix-ai-integration e responde com o Claude",
+  "type": "module",
+  "main": "src/index.js",
+  "engines": {
+    "node": ">=22.9"
+  },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env src/index.js",
+    "dev": "node --watch --env-file-if-exists=.env src/index.js",
+    "tunnel": "bash scripts/test-tunnel.sh",
+    "test": "node --test test/*.test.js",
+    "lint": "eslint src test --fix"
+  },
+  "license": "UNLICENSED",
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.19.0",
+    "fastify": "^5.2.0"
+  },
+  "devDependencies": {
+    "eslint": "8.57.1",
+    "eslint-config-standard": "^17.1.0",
+    "eslint-plugin-import": "^2.31.0",
+    "eslint-plugin-n": "^16.6.2",
+    "eslint-plugin-promise": "^6.6.0"
+  }
+}
