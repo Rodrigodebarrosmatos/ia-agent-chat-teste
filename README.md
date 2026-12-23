@@ -42,7 +42,7 @@ número ligado à **API da Meta**. O canal de cada turno aparece no log do servi
 ### 1. Instalar e configurar
 
 ```bash
-git clone git@bitbucket.org:vonix/ia-agent-chat-teste.git
+git clone https://github.com/Rodrigodebarrosmatos/ia-agent-chat-teste.git
 cd ia-agent-chat-teste
 npm install
 cp .env.example .env
